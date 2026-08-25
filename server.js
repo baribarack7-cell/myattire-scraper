@@ -153,4 +153,91 @@ app.post('/extract', async (req, res) => {
   }
 });
 
+app.post('/search-price', async (req, res) => {
+  const { query, originalPrice, originalUrl } = req.body;
+  if (!query) return res.status(400).json({ error: 'Missing query' });
+
+  let browser;
+  try {
+    console.log(`Searching price for: ${query}`);
+
+    browser = await puppeteer.launch({
+      headless: 'new',
+      args: [
+        '--no-sandbox', '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage', '--no-first-run',
+        '--no-zygote', '--single-process', '--disable-gpu',
+      ],
+    });
+
+    const page = await browser.newPage();
+    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+    await page.setViewport({ width: 1280, height: 800 });
+
+    // Search Bing Shopping
+    const searchQuery = encodeURIComponent(query);
+    await page.goto(`https://www.bing.com/shop?q=${searchQuery}&filters=ex1%3a"ez1"`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 15000,
+    });
+
+    await page.waitForTimeout(2000);
+
+    const results = await page.evaluate(() => {
+      const items = [];
+
+      // Bing Shopping result selectors
+      const cards = document.querySelectorAll('.br-item, .br-pdItem, [data-bm="53"], .ite_cont');
+
+      for (const card of cards) {
+        try {
+          const nameEl = card.querySelector('.br-pdItem-title, .item-title, [class*="title"]');
+          const priceEl = card.querySelector('.br-pdItem-prc, .price, [class*="price"]');
+          const shopEl = card.querySelector('.br-pdItem-seller, .seller, [class*="seller"], [class*="store"]');
+          const linkEl = card.querySelector('a');
+
+          const name = nameEl?.textContent?.trim();
+          const priceText = priceEl?.textContent?.trim();
+          const shop = shopEl?.textContent?.trim();
+          const href = linkEl?.href;
+
+          if (name && priceText && href) {
+            // Extract numeric price
+            const priceMatch = priceText.match(/[\d,.]+/);
+            const price = priceMatch ? parseFloat(priceMatch[0].replace(',', '')) : null;
+
+            items.push({
+              name: name.substring(0, 60),
+              price: price,
+              priceText: priceText.substring(0, 20),
+              shop: shop?.substring(0, 30) || 'View item',
+              url: href,
+            });
+          }
+        } catch(e) {}
+
+        if (items.length >= 5) break;
+      }
+
+      return items;
+    });
+
+    await browser.close();
+
+    // Sort by price if available
+    const sorted = results
+      .filter(r => r.price !== null)
+      .sort((a, b) => a.price - b.price)
+      .slice(0, 4);
+
+    console.log(`Found ${sorted.length} price results for: ${query}`);
+    res.json({ results: sorted });
+
+  } catch (error) {
+    console.error('Price search error:', error.message);
+    if (browser) await browser.close().catch(() => {});
+    res.status(500).json({ results: [], error: error.message });
+  }
+});
+
 app.listen(PORT, () => console.log(`MyAttire Scraper running on port ${PORT}`));
