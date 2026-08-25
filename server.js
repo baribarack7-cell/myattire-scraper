@@ -72,17 +72,59 @@ app.post('/extract', async (req, res) => {
         } catch(e) {}
       }
 
-      let largestImage = null, largestArea = 0;
+      // Score each image for FASHN suitability
+      let bestImage = null;
+      let bestScore = 0;
+
       for (const img of document.querySelectorAll('img')) {
-        const area = img.naturalWidth * img.naturalHeight;
-        const src = img.src || img.getAttribute('data-src');
-        if (area > largestArea && src?.startsWith('http') &&
-            !src.includes('logo') && !src.includes('icon') &&
-            img.naturalWidth > 200 && img.naturalHeight > 200) {
-          largestArea = area;
-          largestImage = src;
+        const src = img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy') || img.getAttribute('data-original');
+        if (!src || !src.startsWith('http')) continue;
+
+        const width = img.naturalWidth || img.width;
+        const height = img.naturalHeight || img.height;
+
+        // Skip tiny images, icons, logos
+        if (width < 300 || height < 300) continue;
+
+        const srcLower = src.toLowerCase();
+        const altLower = (img.alt || '').toLowerCase();
+
+        // Skip unwanted images
+        if (srcLower.includes('logo') || srcLower.includes('icon') ||
+            srcLower.includes('banner') || srcLower.includes('badge') ||
+            srcLower.includes('sprite') || srcLower.includes('placeholder') ||
+            srcLower.includes('avatar') || srcLower.includes('swatch') ||
+            srcLower.includes('color') || srcLower.includes('colour')) continue;
+
+        let score = width * height; // base score = size
+
+        // Boost for front/main product indicators
+        if (srcLower.includes('front') || altLower.includes('front')) score *= 2;
+        if (srcLower.includes('main') || altLower.includes('main')) score *= 1.8;
+        if (srcLower.includes('product') || altLower.includes('product')) score *= 1.5;
+        if (srcLower.includes('_1') || srcLower.includes('-1') || srcLower.includes('_01')) score *= 1.7;
+        if (srcLower.includes('model') || altLower.includes('model')) score *= 1.3;
+
+        // Penalise back/side/detail shots
+        if (srcLower.includes('back') || altLower.includes('back')) score *= 0.2;
+        if (srcLower.includes('detail') || altLower.includes('detail')) score *= 0.3;
+        if (srcLower.includes('side') || altLower.includes('side')) score *= 0.3;
+        if (srcLower.includes('lifestyle') || altLower.includes('lifestyle')) score *= 0.4;
+        if (srcLower.includes('thumb') || srcLower.includes('thumbnail')) score *= 0.5;
+
+        // Boost portrait orientation (clothing photos are usually taller than wide)
+        if (height > width) score *= 1.4;
+
+        // Boost white/plain background indicators
+        if (srcLower.includes('white') || srcLower.includes('studio')) score *= 1.2;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestImage = src;
         }
       }
+
+      const largestImage = bestImage;
 
       const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content');
       const priceAmount = document.querySelector('meta[property="product:price:amount"]')?.getAttribute('content');
